@@ -1,71 +1,140 @@
-# Discord Music Bot
+# Enebot Discord Music Bot
 
-A small Discord music bot that joins your voice channel and plays audio from a YouTube URL.
+A Discord music bot that joins a voice channel, plays YouTube URLs, supports a queue, and can run locally or in Docker.
 
-## Setup
+## Features
 
-Use Node.js 22.12 or newer for the current Discord voice library. Node 20 may load the project, but npm will warn because `@discordjs/voice` officially targets Node 22.12+.
+- Play YouTube URLs with `/play`.
+- Open a Discord URL input box with `/dropplay`.
+- Queue songs from multiple users.
+- Pause, resume, skip, stop, and show the queue.
+- Show current playback progress with `/nowplaying`.
+- Use YouTube's original WebM/Opus audio when available.
+- Docker and Docker Hub friendly.
 
-1. Install dependencies:
+## Requirements
 
-   ```powershell
-   npm install
-   ```
+- Node.js 22.12 or newer.
+- A Discord bot token.
+- A Discord application client ID.
+- Docker, if running the container version.
 
-2. Copy `.env.example` to `.env`, then fill in:
+Node 20 may start the project, but `@discordjs/voice` officially targets Node 22.12+.
 
-   ```env
-   DISCORD_TOKEN=your_bot_token_here
-   DISCORD_CLIENT_ID=your_application_client_id_here
-   DISCORD_GUILD_ID=your_test_server_id_here
-   ```
+## Discord Setup
 
-   `DISCORD_TOKEN` must be the token from **Discord Developer Portal > Bot > Reset Token / Copy Token**. Do not use the OAuth2 client secret or public key.
-
-3. Invite the bot to your server from the Discord Developer Portal with these scopes:
+1. Open the Discord Developer Portal.
+2. Create or open your application.
+3. Go to **Bot** and copy the bot token.
+4. Go to **OAuth2 > URL Generator**.
+5. Select these scopes:
 
    ```text
    bot
    applications.commands
    ```
 
-   Give it permission to view channels, send messages, connect, and speak.
+6. Give the bot permission to view channels, send messages, connect, and speak.
+7. Invite the bot to your server.
 
-4. Register slash commands:
+This bot uses slash commands and does not need the privileged Message Content intent.
 
-   ```powershell
-   npm run deploy
-   ```
+## Local Setup
 
-5. Start the bot:
+Install dependencies:
 
-   ```powershell
-   npm start
-   ```
+```powershell
+npm install
+```
 
-The first start downloads a local `yt-dlp` binary into `bin/`. That folder is ignored by git.
+Copy the example environment file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Fill in `.env`:
+
+```env
+DISCORD_TOKEN=your_bot_token_here
+DISCORD_CLIENT_ID=your_application_client_id_here
+DISCORD_GUILD_ID=your_test_server_id_here
+AUDIO_BITRATE=320k
+```
+
+Register slash commands:
+
+```powershell
+npm run deploy
+```
+
+Start the bot:
+
+```powershell
+npm start
+```
+
+The first start downloads `yt-dlp` into `bin/`. That folder is ignored by git.
 
 ## Commands
 
-- `/play url:<youtube-url>` joins your voice channel and plays or queues the URL.
-- `/dropplay` opens a Discord input box for a YouTube URL, then plays or queues it.
-- `/queue` shows what is playing and what is queued.
-- `/nowplaying` shows the current song and requester.
+- `/play url:<youtube-url>` plays or queues a YouTube URL.
+- `/dropplay` opens a Discord input box for a YouTube URL.
+- `/queue` shows the current queue.
+- `/nowplaying` shows the current song and playback time.
 - `/pause` pauses playback.
 - `/resume` resumes playback.
 - `/skip` skips the current song.
 - `/stop` clears the queue and leaves voice.
-- `/voicecheck` tests whether the bot can join your voice channel without playing YouTube audio.
+- `/voicecheck` tests the bot's voice connection.
 
-## Docker
+The bot does not automatically post a new "Now Playing" message when the next queued song starts. Use `/nowplaying` when you want to check it.
 
-Build and run the bot:
+## YouTube Cookies
+
+Some YouTube videos require a logged-in browser session. For local Windows testing, you can use browser cookies:
+
+```env
+YT_DLP_COOKIES_FROM_BROWSER=chrome:Default
+```
+
+For Docker or cloud hosting, use a real `cookies.txt` file instead:
+
+```env
+YT_DLP_COOKIES_FILE=/app/cookies.txt
+```
+
+`cookies.txt` is secret. Do not commit it to GitHub and do not bake it into a Docker image.
+
+To create a local `cookies.txt` from Chrome:
+
+```powershell
+cd C:\Users\Public\mcding\discordmusicbot
+
+Remove-Item -Recurse -Force .\cookies.txt -ErrorAction SilentlyContinue
+
+& "C:\Users\Public\mcding\discordmusicbot\bin\yt-dlp.exe" `
+  --cookies-from-browser chrome:Default `
+  --cookies "C:\Users\Public\mcding\discordmusicbot\cookies.txt" `
+  --skip-download `
+  "https://www.youtube.com/"
+```
+
+Make sure `cookies.txt` is a file, not a folder:
+
+```powershell
+Get-Item .\cookies.txt
+```
+
+## Docker Local Run
+
+Build and start the bot:
 
 ```powershell
 docker compose up -d --build
 ```
 
-Deploy slash commands from the container:
+Deploy slash commands from Docker:
 
 ```powershell
 docker compose run --rm bot npm run deploy
@@ -83,7 +152,23 @@ Stop the bot:
 docker compose down
 ```
 
-Publish the image to Docker Hub:
+If you use `cookies.txt` locally with Docker, set this in `.env`:
+
+```env
+YT_DLP_COOKIES_FILE=/app/cookies.txt
+```
+
+Then uncomment the `cookies.txt` bind mount in `docker-compose.yml`.
+
+## Docker Hub
+
+The Docker image name is:
+
+```text
+bluewhale17/enebot:latest
+```
+
+Build and push the image:
 
 ```powershell
 docker login
@@ -96,65 +181,105 @@ docker buildx build `
   --push .
 ```
 
-Your friend can run the published image with their own `.env`:
+## Cloud Hosting
 
-```powershell
-docker run -d `
-  --name enebot `
-  --restart unless-stopped `
-  --env-file .env `
-  -v ${PWD}/cookies.txt:/app/cookies.txt:ro `
-  -v enebot-ytdlp:/app/bin `
-  bluewhale17/enebot:latest
-```
-
-Or they can use the hosted-server Compose file:
+For a friend or server host, use `docker-compose.host.yml`. On the server:
 
 ```bash
 mkdir enebot
 cd enebot
+```
 
-# Copy docker-compose.host.yml into this folder as docker-compose.yml.
-# Copy .env.host.example into this folder as .env, then fill in their bot token.
-# Put cookies.txt in this same folder.
+Copy these files into that folder:
 
+```text
+docker-compose.host.yml
+.env.host.example
+```
+
+Rename them:
+
+```text
+docker-compose.host.yml -> docker-compose.yml
+.env.host.example -> .env
+```
+
+Fill in `.env` with that bot's own token:
+
+```env
+DISCORD_TOKEN=your_bot_token_here
+DISCORD_CLIENT_ID=your_application_client_id_here
+DISCORD_GUILD_ID=your_server_id_here
+AUDIO_BITRATE=320k
+AUDIO_DIRECT_OPUS=1
+DISCORD_VOICE_TIMEOUT_MS=60000
+YT_DLP_COOKIES_FILE=/app/cookies.txt
+```
+
+Put `cookies.txt` next to `docker-compose.yml`, then run:
+
+```bash
 docker compose pull
 docker compose run --rm bot npm run deploy
 docker compose up -d
 docker compose logs -f bot
 ```
 
-To update later after you push a new image:
+To update after a new image is pushed:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-If they do not want to use `cookies.txt`, remove `YT_DLP_COOKIES_FILE=/app/cookies.txt` from `.env` and remove the `./cookies.txt:/app/cookies.txt:ro` volume line from the Compose file.
+If not using `cookies.txt`, remove `YT_DLP_COOKIES_FILE=/app/cookies.txt` from `.env` and remove the cookies bind mount from `docker-compose.yml`.
 
-If Docker created a folder named `cookies.txt`, stop the container, delete that folder, then put a real Netscape-format cookies file there:
+If Docker accidentally created a folder named `cookies.txt`, fix it:
 
 ```bash
 docker compose down
 rm -rf cookies.txt
-# upload or copy the real cookies.txt file here
+# upload the real cookies.txt file here
 docker compose up -d
 ```
 
-For Docker hosting, prefer a cookies file instead of browser cookies. Put `cookies.txt` next to `docker-compose.yml`, set this in `.env`, and uncomment the `cookies.txt` volume line in `docker-compose.yml`:
+## When To Deploy Slash Commands
 
-```env
-YT_DLP_COOKIES_FILE=/app/cookies.txt
+Run this only when commands change:
+
+```powershell
+npm run deploy
 ```
 
-`YT_DLP_COOKIES_FROM_BROWSER=chrome:Default` is useful on your Windows machine, but it usually will not work inside a server container unless you also set up a browser profile inside that container.
+or in Docker:
 
-## Notes
+```powershell
+docker compose run --rm bot npm run deploy
+```
 
-- This project uses slash commands, so the bot does not need Discord's privileged Message Content intent.
-- If YouTube blocks a video or asks for login, set `YT_DLP_COOKIES_FROM_BROWSER=chrome:Default`, `edge:Default`, or `firefox` in `.env` while logged into YouTube in that browser. If browser cookies still fail, export a Netscape-format `cookies.txt` file and set `YT_DLP_COOKIES_FILE=./cookies.txt`.
-- Audio prefers YouTube's original WebM/Opus stream when available, avoiding a quality-losing re-encode.
-- If the source cannot be sent directly, the bot falls back to 48 kHz stereo Opus at `320k`. Lower `AUDIO_BITRATE` in `.env` only if your network becomes unstable.
-- Global slash commands can take a while to update. Use `DISCORD_GUILD_ID` while testing for instant command updates.
-- If `/play` says the bot could not connect to voice, run `/voicecheck` and check the terminal logs. The bot needs to reach Discord voice WebSocket and UDP servers from this machine/network.
+You need this after adding, removing, renaming, or changing command options. You do not need it for music playback fixes, Docker fixes, cookie fixes, or UI text changes.
+
+## GitHub
+
+This repo should not include secrets. These files are ignored:
+
+```text
+.env
+cookies.txt
+bin/
+node_modules/
+```
+
+Source repository:
+
+```text
+https://github.com/mixzky/enebot.git
+```
+
+## Troubleshooting
+
+- If `/play` cannot join voice, run `/voicecheck`.
+- If YouTube says "Sign in to confirm you're not a bot", configure cookies.
+- If Docker says `/app/cookies.txt` is a directory, delete the folder and replace it with a real cookies file.
+- If slash commands do not appear, run `npm run deploy` again.
+- If using global commands without `DISCORD_GUILD_ID`, Discord may take time to update them.
