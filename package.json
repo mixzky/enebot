@@ -1,0 +1,25 @@
+{
+  "name": "discordmusicbot",
+  "version": "1.0.0",
+  "description": "A Discord music bot that plays audio from YouTube URLs.",
+  "main": "src/bot.js",
+  "scripts": {
+    "start": "node src/bot.js",
+    "deploy": "node src/deploy-commands.js",
+    "check": "node --check src/bot.js && node --check src/commands.js && node --check src/config.js && node --check src/deploy-commands.js && node --check src/musicQueue.js && node --check src/ytdlp.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "discord.js": "^14.26.3",
+    "dotenv": "^16.6.1",
+    "ffmpeg-static": "^5.3.0",
+    "libsodium-wrappers": "^0.8.4",
+    "yt-dlp-wrap-plus": "^2.4.3"
+  }
+}

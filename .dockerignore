@@ -1,0 +1,12 @@
+node_modules
+bin
+.env
+.git
+.gitignore
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+cookies.txt
+cookies*.txt
+*.cookies.txt

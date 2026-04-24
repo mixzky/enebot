@@ -1,0 +1,19 @@
+services:
+  bot:
+    image: bluewhale17/enebot:latest
+    container_name: enebot
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    volumes:
+      - enebot-ytdlp:/app/bin
+      - type: bind
+        source: ./cookies.txt
+        target: /app/cookies.txt
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  enebot-ytdlp:

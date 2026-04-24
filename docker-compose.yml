@@ -1,0 +1,29 @@
+services:
+  bot:
+    image: bluewhale17/enebot:latest
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      AUDIO_BITRATE: ${AUDIO_BITRATE:-320k}
+      AUDIO_DIRECT_OPUS: ${AUDIO_DIRECT_OPUS:-1}
+      DISCORD_VOICE_TIMEOUT_MS: ${DISCORD_VOICE_TIMEOUT_MS:-60000}
+      YT_DLP_COOKIES_FILE: ${YT_DLP_COOKIES_FILE:-}
+      YT_DLP_PATH: ${YT_DLP_PATH:-}
+    volumes:
+      - ytdlp-bin:/app/bin
+      # For hosted servers, set YT_DLP_COOKIES_FILE=/app/cookies.txt in .env,
+      # then uncomment this line after creating ./cookies.txt.
+      # - type: bind
+      #   source: ./cookies.txt
+      #   target: /app/cookies.txt
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+
+volumes:
+  ytdlp-bin:
