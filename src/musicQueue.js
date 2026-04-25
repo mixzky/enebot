@@ -8,11 +8,23 @@ const {
   entersState,
   joinVoiceChannel,
 } = require('@discordjs/voice');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  StringSelectMenuBuilder,
+} = require('discord.js');
 const { colors, embedPayload, makeEmbed } = require('./embeds');
-const { createYouTubeAudioStream, getVideoDetails } = require('./ytdlp');
+const { uiFooter } = require('./personality');
+const { createYouTubeAudioStream, getYouTubeDetails } = require('./ytdlp');
 
 const disconnectAfterMs = 60_000;
 const voiceReadyTimeoutMs = Number.parseInt(process.env.DISCORD_VOICE_TIMEOUT_MS || '60000', 10);
+const queueJumpCustomId = 'queue-jump-song';
+const queuePageCustomIdPrefix = 'queue-page:';
+const queuePageSize = 8;
+const currentTitleMaxLength = 82;
+const queueTitleMaxLength = 58;
 const queues = new Map();
 
 class GuildMusicQueue {
@@ -26,6 +38,7 @@ class GuildMusicQueue {
     this.destroyed = false;
     this.disconnectTimer = null;
     this.skipRequested = false;
+    this.nextSongId = 1;
     this.player = createAudioPlayer({
       behaviors: {
         noSubscriber: NoSubscriberBehavior.Play,
@@ -53,8 +66,8 @@ class GuildMusicQueue {
           this.songs.unshift(finishedSong);
           this.current = null;
           this.send(statusPayload(
-            'Retrying Playback',
-            `**${escapeMarkdown(finishedSong.title)}** stopped early, so I am retrying once.`,
+            'Playback Glitched',
+            `**${escapeMarkdown(finishedSong.title)}** cut out early, so I am poking it one more time.`,
             colors.warning,
           )).catch(() => {});
           this.playNext().catch(error => this.reportError(error));
@@ -62,8 +75,8 @@ class GuildMusicQueue {
         }
 
         this.send(statusPayload(
-          'Playback Ended Early',
-          `**${escapeMarkdown(finishedSong.title)}** stopped early and the retry did not recover it.`,
+          'Playback Gave Up',
+          `**${escapeMarkdown(finishedSong.title)}** stopped early. Even my brilliant retry could not save it.`,
           colors.warning,
         )).catch(() => {});
       }
@@ -84,22 +97,41 @@ class GuildMusicQueue {
     this.clearDisconnectTimer();
     await this.connect(voiceChannel);
 
-    const details = await getVideoDetails(url);
-    const song = {
-      ...details,
+    const details = await getYouTubeDetails(url);
+    const songs = details.videos.map(video => ({
+      ...video,
+      queueId: `${Date.now()}-${this.nextSongId++}`,
       requestedBy,
-      url: details.url || url,
-    };
+      url: video.url || url,
+    }));
 
-    this.songs.push(song);
-    const position = this.songs.length;
+    if (songs.length === 0) {
+      throw new Error('No playable videos were found in that YouTube URL.');
+    }
+
+    const firstPosition = this.songs.length + 1;
+    this.songs.push(...songs);
 
     if (this.player.state.status === AudioPlayerStatus.Idle && !this.current) {
       await this.playNext();
-      return { song, started: true, position: 0 };
+      return {
+        addedCount: songs.length,
+        playlistTitle: details.type === 'playlist' ? details.title : null,
+        song: songs[0],
+        songs,
+        started: true,
+        position: 0,
+      };
     }
 
-    return { song, started: false, position };
+    return {
+      addedCount: songs.length,
+      playlistTitle: details.type === 'playlist' ? details.title : null,
+      song: songs[0],
+      songs,
+      started: false,
+      position: firstPosition,
+    };
   }
 
   async connect(voiceChannel) {
@@ -220,6 +252,26 @@ class GuildMusicQueue {
     return true;
   }
 
+  async jumpToSong(queueId) {
+    const index = this.songs.findIndex(song => song.queueId === queueId);
+
+    if (index === -1) {
+      return null;
+    }
+
+    const [song] = this.songs.slice(index, index + 1);
+    this.songs = this.songs.slice(index);
+
+    if (this.current) {
+      this.skipRequested = true;
+      this.player.stop(true);
+      return song;
+    }
+
+    await this.playNext();
+    return song;
+  }
+
   pause() {
     const paused = this.player.pause();
 
@@ -260,43 +312,66 @@ class GuildMusicQueue {
     this.onDestroy(this.guildId);
   }
 
-  queuePayload() {
+  queuePayload(page = 0) {
     if (!this.current && this.songs.length === 0) {
-      return statusPayload('Queue', 'Nothing is queued right now.', colors.warning);
+      return embedPayload(makeEmbed({
+        author: uiFooter,
+        title: 'Queue',
+        description: 'No tracks are waiting. Feed me a YouTube URL with `/play` or `/dropplay` and I will wake the speakers up.',
+        color: colors.warning,
+        footer: `${uiFooter} | Queue`,
+      }), { components: [] });
     }
 
+    const pageCount = Math.max(1, Math.ceil(this.songs.length / queuePageSize));
+    const currentPage = clampPage(page, pageCount);
+    const pageStart = currentPage * queuePageSize;
+    const pageSongs = this.songs.slice(pageStart, pageStart + queuePageSize);
     const fields = [];
     const currentDescription = this.current ? currentSongMarkdown(this.current) : null;
 
-    if (this.songs.length > 0) {
+    if (this.current?.requestedBy) {
+      fields.push({ name: 'Requested by', value: `${this.current.requestedBy}`, inline: true });
+    }
+
+    if (pageSongs.length > 0) {
       fields.push({
-        name: 'Up Next',
-        value: trimField(this.songs
-          .slice(0, 10)
-          .map((song, index) => `${index + 1}. ${queuedSongMarkdown(song)}`)
+        name: `Next Up (${pageStart + 1}-${pageStart + pageSongs.length} of ${this.songs.length})`,
+        value: trimField(pageSongs
+          .map((song, index) => `\`${String(pageStart + index + 1).padStart(2, '0')}\` ${queuedSongMarkdown(song)}`)
           .join('\n')),
       });
     }
 
-    if (this.songs.length > 10) {
+    if (this.songs.length === 0) {
       fields.push({
-        name: 'More',
-        value: `...and ${this.songs.length - 10} more.`,
+        name: 'Next Up',
+        value: 'No more songs are queued.',
       });
     }
 
+    const components = this.songs.length > 0
+      ? [queueJumpRow(pageSongs, pageStart), queuePageRow(currentPage, pageCount)]
+      : [];
+
     return embedPayload(makeEmbed({
+      author: uiFooter,
       title: 'Queue',
       description: currentDescription,
-      fields,
+      fields: [
+        { name: 'Tracks', value: `\`${this.songs.length}\``, inline: true },
+        { name: 'Page', value: `\`${currentPage + 1} / ${pageCount}\``, inline: true },
+        ...fields,
+      ],
       color: colors.default,
       thumbnail: this.current?.thumbnail,
-    }));
+      footer: `${uiFooter} | Select a track to jump. Use buttons to browse.`,
+    }), components.length ? { components } : {});
   }
 
   nowPlayingPayload() {
     if (!this.current) {
-      return statusPayload('Now Playing', 'Nothing is playing right now.', colors.warning);
+      return statusPayload('Now Playing', 'Nothing is playing. I am being very patient about it.', colors.warning);
     }
 
     return nowPlayingPayload(this.current, this.songs.length);
@@ -305,7 +380,7 @@ class GuildMusicQueue {
   scheduleDisconnect() {
     this.clearDisconnectTimer();
     this.disconnectTimer = setTimeout(() => {
-      this.send(statusPayload('Queue Ended', 'Leaving voice after the queue finished.', colors.default)).catch(() => {});
+      this.send(statusPayload('Queue Finished', 'Queue finished. I am leaving voice before the silence gets embarrassing.', colors.default)).catch(() => {});
       this.destroy();
     }, disconnectAfterMs);
   }
@@ -382,44 +457,50 @@ function nowPlayingPayload(song, queuedCount) {
     : `${queuedCount} songs queued next`;
 
   return embedPayload(makeEmbed({
+    author: uiFooter,
     title: 'Now Playing',
     description: currentSongMarkdown(song),
-    fields: [
+    fields: compactFields([
+      song.requestedBy ? { name: 'Requested by', value: `${song.requestedBy}`, inline: true } : null,
       { name: 'Queue', value: `\`${remaining}\``, inline: true },
-    ],
+      { name: 'Duration', value: `\`${formatDuration(song)}\``, inline: true },
+    ]),
     color: colors.success,
     url: song.url,
     thumbnail: song.thumbnail,
+    footer: `${uiFooter} | Now playing`,
   }));
 }
 
 function currentSongMarkdown(song) {
   return [
-    `**${escapeMarkdown(song.title)}**`,
+    songTitleMarkdown(song),
     playbackProgressMarkdown(song),
-    song.requestedBy ? `Requested by: ${song.requestedBy}` : null,
-    song.url ? `Source: [YouTube](${song.url})` : null,
   ].filter(Boolean).join('\n');
 }
 
 function queuedSongMarkdown(song) {
-  const requester = song.requestedBy ? ` - ${song.requestedBy}` : '';
-  return `**${escapeMarkdown(song.title)}** - \`${formatDuration(song)}\`${requester}`;
+  return `${songTitleMarkdown(song, queueTitleMaxLength)} - \`${formatDuration(song)}\``;
 }
 
 function playbackProgressMarkdown(song) {
   if (song.isLive) {
-    return `Time: \`${formatTime(currentPlaybackSeconds(song))} / live\``;
+    return `\`${formatTime(currentPlaybackSeconds(song))}\` / \`live\``;
   }
 
   if (!song.durationSeconds) {
-    return `Time: \`${formatTime(currentPlaybackSeconds(song))} / --:--\``;
+    return `\`${formatTime(currentPlaybackSeconds(song))}\` / \`--:--\``;
   }
 
   return [
-    `Time: \`${formatTime(currentPlaybackSeconds(song))} / ${formatDuration(song)}\``,
     progressBar(song),
+    `\`${formatTime(currentPlaybackSeconds(song))}\` / \`${formatDuration(song)}\``,
   ].join('\n');
+}
+
+function songTitleMarkdown(song, maxLength = currentTitleMaxLength) {
+  const title = escapeMarkdown(trimText(song.title || 'Unknown title', maxLength));
+  return `**${title}**`;
 }
 
 function progressBar(song) {
@@ -429,11 +510,11 @@ function progressBar(song) {
     return '';
   }
 
-  const width = 18;
+  const width = 12;
   const elapsed = Math.min(currentPlaybackSeconds(song), duration);
   const filled = Math.min(width, Math.max(0, Math.round((elapsed / duration) * width)));
 
-  return `\`${'='.repeat(filled)}${'-'.repeat(width - filled)}\``;
+  return `${'🟩'.repeat(filled)}${'⬛'.repeat(width - filled)}`;
 }
 
 function currentPlaybackSeconds(song) {
@@ -460,7 +541,42 @@ function endedEarly(song) {
 }
 
 function statusPayload(title, description, color = colors.default) {
-  return embedPayload(makeEmbed({ title, description, color }));
+  return embedPayload(makeEmbed({ author: uiFooter, title, description, color, footer: uiFooter }));
+}
+
+function queueJumpRow(songs, pageStart) {
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(queueJumpCustomId)
+      .setPlaceholder(`select track ${pageStart + 1}-${pageStart + songs.length}`)
+      .addOptions(songs.map((song, index) => ({
+        label: trimComponentText(`${pageStart + index + 1}. ${song.title}`, 100),
+        description: trimComponentText(formatDuration(song), 100),
+        value: song.queueId,
+      }))),
+  );
+}
+
+function queuePageRow(page, pageCount) {
+  const lastPage = Math.max(0, pageCount - 1);
+  const isFirstPage = page <= 0;
+  const isLastPage = page >= lastPage;
+
+  return new ActionRowBuilder().addComponents(
+    queuePageButton('first', 0, 'first', isFirstPage),
+    queuePageButton('prev', Math.max(0, page - 1), 'previous', isFirstPage),
+    queuePageButton('sync', page, 'refresh'),
+    queuePageButton('next', Math.min(lastPage, page + 1), 'next', isLastPage),
+    queuePageButton('last', lastPage, 'last', isLastPage),
+  );
+}
+
+function queuePageButton(label, page, action, disabled = false) {
+  return new ButtonBuilder()
+    .setCustomId(`${queuePageCustomIdPrefix}${page}:${action}`)
+    .setLabel(label)
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(disabled);
 }
 
 function toDiscordStreamType(inputType) {
@@ -481,6 +597,40 @@ function trimField(value) {
   }
 
   return `${value.slice(0, 1018)}...`;
+}
+
+function trimText(value, maxLength) {
+  const text = String(value || 'Unknown');
+
+  if (text.length <= maxLength) {
+    return text;
+  }
+
+  return `${text.slice(0, maxLength - 3)}...`;
+}
+
+function compactFields(fields) {
+  return fields.filter(Boolean);
+}
+
+function trimComponentText(value, maxLength) {
+  const text = String(value || 'Unknown');
+
+  if (text.length <= maxLength) {
+    return text;
+  }
+
+  return `${text.slice(0, maxLength - 3)}...`;
+}
+
+function clampPage(page, pageCount) {
+  const parsedPage = Number.parseInt(page, 10);
+
+  if (!Number.isFinite(parsedPage) || parsedPage < 0) {
+    return 0;
+  }
+
+  return Math.min(parsedPage, Math.max(0, pageCount - 1));
 }
 
 function cleanError(error) {
@@ -525,7 +675,7 @@ function sanitizeVoiceDebug(message) {
 }
 
 function escapeMarkdown(value) {
-  return String(value).replace(/([\\*_~`>|])/g, '\\$1');
+  return String(value).replace(/([\\*_~`>|\[\]])/g, '\\$1');
 }
 
 module.exports = {
@@ -533,4 +683,6 @@ module.exports = {
   findQueue,
   formatDuration,
   getQueue,
+  queueJumpCustomId,
+  queuePageCustomIdPrefix,
 };

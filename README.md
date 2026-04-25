@@ -4,9 +4,11 @@ A Discord music bot that joins a voice channel, plays YouTube URLs, supports a q
 
 ## Features
 
-- Play YouTube URLs with `/play`.
+- Play YouTube video or playlist URLs with `/play`.
 - Open a Discord URL input box with `/dropplay`.
+- Open Ene's interactive control panel with `/music`.
 - Queue songs from multiple users.
+- Jump to a queued song from the `/queue` selector.
 - Pause, resume, skip, stop, and show the queue.
 - Show current playback progress with `/nowplaying`.
 - Use YouTube's original WebM/Opus audio when available.
@@ -60,6 +62,7 @@ DISCORD_TOKEN=your_bot_token_here
 DISCORD_CLIENT_ID=your_application_client_id_here
 DISCORD_GUILD_ID=your_test_server_id_here
 AUDIO_BITRATE=320k
+PLAYLIST_LIMIT=100
 ```
 
 Register slash commands:
@@ -78,9 +81,10 @@ The first start downloads `yt-dlp` into `bin/`. That folder is ignored by git.
 
 ## Commands
 
-- `/play url:<youtube-url>` plays or queues a YouTube URL.
-- `/dropplay` opens a Discord input box for a YouTube URL.
-- `/queue` shows the current queue.
+- `/play url:<youtube-url>` plays or queues a YouTube video or playlist URL.
+- `/dropplay` opens a Discord input box for a YouTube video or playlist URL.
+- `/music` opens Ene's music control panel with queue, now playing, pause, resume, skip, and stop buttons.
+- `/queue` shows the current queue with a paged selector for jumping to any queued song.
 - `/nowplaying` shows the current song and playback time.
 - `/pause` pauses playback.
 - `/resume` resumes playback.
@@ -89,6 +93,10 @@ The first start downloads `yt-dlp` into `bin/`. That folder is ignored by git.
 - `/voicecheck` tests the bot's voice connection.
 
 The bot does not automatically post a new "Now Playing" message when the next queued song starts. Use `/nowplaying` when you want to check it.
+
+Playlist URLs load up to `PLAYLIST_LIMIT` videos. The default is `100`.
+
+Discord does not let bots attach actions to plain embed text, so queue jumping uses a native select menu below `/queue`. Use the first, previous, refresh, next, and last buttons to browse large queues.
 
 ## YouTube Cookies
 
@@ -213,6 +221,7 @@ DISCORD_GUILD_ID=your_server_id_here
 AUDIO_BITRATE=320k
 AUDIO_DIRECT_OPUS=1
 DISCORD_VOICE_TIMEOUT_MS=60000
+PLAYLIST_LIMIT=100
 YT_DLP_COOKIES_FILE=/app/cookies.txt
 ```
 

@@ -3,16 +3,19 @@ const { SlashCommandBuilder } = require('discord.js');
 const commandBuilders = [
   new SlashCommandBuilder()
     .setName('play')
-    .setDescription('Play a YouTube URL in your voice channel')
+    .setDescription('Play a YouTube video or playlist in your voice channel')
     .addStringOption(option =>
       option
         .setName('url')
-        .setDescription('YouTube video URL')
+        .setDescription('YouTube video or playlist URL')
         .setRequired(true),
     ),
   new SlashCommandBuilder()
     .setName('dropplay')
-    .setDescription('Open a YouTube URL input box'),
+    .setDescription('Open a YouTube video or playlist URL input box'),
+  new SlashCommandBuilder()
+    .setName('music')
+    .setDescription("Open Ene's interactive music control panel"),
   new SlashCommandBuilder()
     .setName('skip')
     .setDescription('Skip the current song'),

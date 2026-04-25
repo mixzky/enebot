@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/bot.js",
     "deploy": "node src/deploy-commands.js",
-    "check": "node --check src/bot.js && node --check src/commands.js && node --check src/config.js && node --check src/deploy-commands.js && node --check src/musicQueue.js && node --check src/ytdlp.js"
+    "check": "node --check src/bot.js && node --check src/commands.js && node --check src/config.js && node --check src/deploy-commands.js && node --check src/musicQueue.js && node --check src/personality.js && node --check src/ytdlp.js"
   },
   "keywords": [],
   "author": "",

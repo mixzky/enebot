@@ -1,14 +1,19 @@
 const { EmbedBuilder } = require('discord.js');
 
 const colors = {
-  default: 0x5865f2,
-  success: 0x57f287,
-  warning: 0xfee75c,
-  danger: 0xed4245,
+  default: 0xff5500,
+  success: 0x1db954,
+  warning: 0xffcc4d,
+  danger: 0xff4f4f,
+  muted: 0x2f3136,
 };
 
-function makeEmbed({ title, description, fields, color = colors.default, url, thumbnail, footer } = {}) {
+function makeEmbed({ title, description, fields, color = colors.default, url, thumbnail, footer, author } = {}) {
   const embed = new EmbedBuilder().setColor(color);
+
+  if (author) {
+    embed.setAuthor({ name: author });
+  }
 
   if (title) {
     embed.setTitle(title);

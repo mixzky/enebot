@@ -10,6 +10,7 @@ const binaryName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
 const defaultBinaryPath = path.join(__dirname, '..', 'bin', binaryName);
 const audioBitrate = normalizeAudioBitrate(process.env.AUDIO_BITRATE) || '320k';
 const directOpusEnabled = process.env.AUDIO_DIRECT_OPUS !== '0';
+const playlistLimit = parsePositiveInteger(process.env.PLAYLIST_LIMIT) || 100;
 const streamTypes = {
   OGG_OPUS: 'ogg/opus',
   WEBM_OPUS: 'webm/opus',
@@ -29,6 +30,18 @@ function isSupportedYouTubeUrl(value) {
         hostname === 'music.youtube.com' ||
         hostname === 'youtu.be' ||
         hostname.endsWith('.youtube.com'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isYouTubePlaylistUrl(value) {
+  try {
+    const url = new URL(value);
+    return (
+      isSupportedYouTubeUrl(value) &&
+      (url.pathname.startsWith('/playlist') || url.searchParams.has('list'))
     );
   } catch {
     return false;
@@ -136,6 +149,59 @@ async function getVideoDetails(url) {
     thumbnail: Array.isArray(info.thumbnails) && info.thumbnails.length
       ? info.thumbnails.at(-1).url
       : info.thumbnail,
+  };
+}
+
+async function getYouTubeDetails(url) {
+  if (isYouTubePlaylistUrl(url)) {
+    const playlist = await getPlaylistDetails(url);
+
+    if (playlist.videos.length > 0) {
+      return playlist;
+    }
+  }
+
+  const video = await getVideoDetails(url);
+
+  return {
+    type: 'video',
+    title: video.title,
+    url: video.url,
+    videos: [video],
+  };
+}
+
+async function getPlaylistDetails(url) {
+  const cookies = createCookieArgs();
+  let info;
+
+  try {
+    info = await runYtDlpJson([
+      url,
+      '--flat-playlist',
+      '--dump-single-json',
+      '--no-warnings',
+      '--quiet',
+      '--playlist-end',
+      String(playlistLimit),
+      ...cookies.args,
+    ]);
+  } catch (error) {
+    throw new Error(explainYtDlpError(error));
+  } finally {
+    cookies.cleanup();
+  }
+
+  const videos = Array.isArray(info.entries)
+    ? info.entries.map(playlistEntryToVideo).filter(Boolean)
+    : [];
+
+  return {
+    type: 'playlist',
+    title: info.title || 'YouTube playlist',
+    url: info.webpage_url || url,
+    videos,
+    playlistLimit,
   };
 }
 
@@ -332,6 +398,41 @@ async function createTranscodedOpusStream(url) {
   };
 }
 
+async function runYtDlpJson(args) {
+  const binaryPath = await ensureYtDlp();
+
+  return new Promise((resolve, reject) => {
+    const ytDlp = spawn(binaryPath, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let output = '';
+    let errors = '';
+
+    ytDlp.stdout.on('data', chunk => {
+      output += chunk.toString();
+    });
+
+    ytDlp.stderr.on('data', chunk => {
+      errors += chunk.toString();
+    });
+
+    ytDlp.once('error', reject);
+    ytDlp.once('close', code => {
+      if (code) {
+        reject(new Error(errors.trim() || `yt-dlp exited with code ${code}`));
+        return;
+      }
+
+      try {
+        resolve(JSON.parse(output));
+      } catch (error) {
+        reject(new Error(`Could not parse yt-dlp playlist output: ${error.message}`));
+      }
+    });
+  });
+}
+
 function wireYtDlpStream(ytDlp, label, extraCleanup = noop) {
   let cleanedUp = false;
   let exited = false;
@@ -387,6 +488,52 @@ function selectDirectOpusFormat(info) {
     .sort((left, right) => audioBitrateKbps(right) - audioBitrateKbps(left))[0] || null;
 }
 
+function playlistEntryToVideo(entry) {
+  const url = playlistEntryUrl(entry);
+
+  if (!url) {
+    return null;
+  }
+
+  return {
+    title: entry.title || 'Unknown title',
+    url,
+    durationSeconds: Number.isFinite(entry.duration) ? entry.duration : null,
+    isLive: Boolean(entry.is_live || entry.live_status === 'is_live'),
+    directOpusFormatId: null,
+    directOpusBitrate: null,
+    thumbnail: thumbnailUrl(entry),
+  };
+}
+
+function playlistEntryUrl(entry) {
+  if (typeof entry.webpage_url === 'string' && entry.webpage_url.startsWith('http')) {
+    return entry.webpage_url;
+  }
+
+  if (typeof entry.url === 'string' && entry.url.startsWith('http')) {
+    return entry.url;
+  }
+
+  const videoId = typeof entry.id === 'string' && entry.id
+    ? entry.id
+    : typeof entry.url === 'string' ? entry.url : null;
+
+  if (!videoId) {
+    return null;
+  }
+
+  return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+function thumbnailUrl(info) {
+  if (Array.isArray(info.thumbnails) && info.thumbnails.length) {
+    return info.thumbnails.at(-1).url;
+  }
+
+  return info.thumbnail;
+}
+
 function isAudioOnly(format) {
   return (
     format.acodec &&
@@ -419,6 +566,12 @@ function normalizeAudioBitrate(value) {
   }
 
   return null;
+}
+
+function parsePositiveInteger(value) {
+  const number = Number.parseInt(value, 10);
+
+  return Number.isFinite(number) && number > 0 ? number : null;
 }
 
 function resolveCookiesFile(cookiesFile) {
@@ -512,5 +665,7 @@ module.exports = {
   createYouTubeAudioStream,
   ensureYtDlp,
   getVideoDetails,
+  getYouTubeDetails,
+  isYouTubePlaylistUrl,
   isSupportedYouTubeUrl,
 };
